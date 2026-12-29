@@ -33,8 +33,6 @@ static char modifier[sizeof(phonemes)];  // must be same size as 'phonemes'
 // Lookup user specified pitch changes
 static const byte PROGMEM PitchesP[] = { 1, 2, 4, 6, 8, 10, 13, 16 };
 
-
-// 0 AR (Argentina y Uruguay)  1 ES (España)  2 OT (otros)
 uint8_t regionN = 0;
 
 static inline char mayus(char c) {
@@ -681,4 +679,9 @@ void TTS::sayText(char* original) {
   char text[sizeof(phonemes)];
   if (textToPhonemes(original, text))
     sayPhonemes(text);
+}
+
+// sets the region; 0 AR (Argentina y Uruguay)  1 ES (España)  2 OT (otros)
+void TTS::setRegion(uint8_t region) {
+  regionN = region;
 }
