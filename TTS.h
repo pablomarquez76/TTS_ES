@@ -30,6 +30,11 @@ public:
   void sayPhonemes(char *phonemes);
 
   /**
+     * sets the region; 0 AR (Argentina y Uruguay)  1 ES (España)  2 OT (otros)
+     */
+  void setRegion(uint8_t region);
+
+  /**
      * sets the pitch; higher values: lower pitch
      */
   void setPitch(byte pitch) {
