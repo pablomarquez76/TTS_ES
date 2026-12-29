@@ -22,12 +22,12 @@ public:
   /**
      * speaks a string of (english) text
      */
-  void sayText(char *text);
+  void sayText(const char *text);
 
   /**
      * speaks a string of phonemes
      */
-  void sayPhonemes(char *phonemes);
+  void sayPhonemes(const char *phonemes);
 
   /**
      * sets the region; 0 AR (Argentina y Uruguay)  1 ES (España)  2 OT (otros)
