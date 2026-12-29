@@ -133,7 +133,7 @@ void sound(int pin, byte b) {
   // scale volume to PWM_TOP / 2
   uint16_t duty = (PWM_TOP * b) / 16 / 2;
   switch (pin) {
-#ifdef TCCR1A:
+#ifdef TCCR1A
     case 10:
       if (duty != OCR1B) {
         TCNT1 = 0;
@@ -147,7 +147,7 @@ void sound(int pin, byte b) {
       }
       break;
 #endif
-#ifdef TCCR3A:
+#ifdef TCCR3A
     case 5:
       if (duty != OCR3A) {
         TCNT3 = 0;
@@ -155,7 +155,7 @@ void sound(int pin, byte b) {
       }
       break;
 #endif
-#ifdef TCCR2A:
+#ifdef TCCR2A
     case 3:
       duty /= 256;
       if (duty != OCR2B) {
@@ -164,7 +164,7 @@ void sound(int pin, byte b) {
       }
       break;
 #endif
-#ifdef TCCR5A:
+#ifdef TCCR5A
     case 46:
       if (duty != OCR5B) {
         TCNT5 = 0;
