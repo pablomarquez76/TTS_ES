@@ -11,9 +11,10 @@
  * Modified to allow use of different PWM pins by Stephen Crane.
  * Modified for Timer5 on Arduino Mega2560 by Peter Dambrowsky.
  */
-
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
 #include <Arduino.h>
-
 #include "TTS.h"
 #include "english.h"
 #include "sound.h"
@@ -31,86 +32,120 @@ static char modifier[sizeof(phonemes)];  // must be same size as 'phonemes'
 
 // Lookup user specified pitch changes
 static const byte PROGMEM PitchesP[] = { 1, 2, 4, 6, 8, 10, 13, 16 };
-#define MAX_LONG 20
-byte regionN = 0;  // regionN: 0 AR (Argentina y Uruguay)  1 ES (España) 2 OT (Otros)
 
-boolean esVocal(char cr) {
-  if (cr == 'A' || cr == 'E' || cr == 'I' || cr == 'O' || cr == 'U')
-    return true;
-  return false;
+
+// 0 AR (Argentina y Uruguay)  1 ES (España)  2 OT (otros)
+uint8_t regionN = 0;
+
+static inline char mayus(char c) {
+  return (c >= 'a' && c <= 'z') ? c - 32 : c;
+}
+static inline bool esFuerte(char c) {
+  return c == 'A' || c == 'E' || c == 'O';
+}
+static inline bool esVocal(char c) {
+  return esFuerte(c) || c == 'I' || c == 'U';
+}
+static inline bool finPalabra(char c) {
+  return c == 0 || strchr(" -,;.?!\r\n", c) != nullptr;
 }
 
-boolean esVocalFuerte(char cr) {
-  if (cr == 'A' || cr == 'E' || byte(cr) == 'O')
-    return true;
-  return false;
+// Segundo byte UTF-8 (después de 0xC3): índice 0..4 para Á É Í Ó Ú, o -1
+static int tilde(uint8_t c) {
+  switch (c | 0x20) {  // unifica mayúscula y minúscula
+    case 0xA1: return 0;
+    case 0xA9: return 1;
+    case 0xAD: return 2;
+    case 0xB3: return 3;
+    case 0xBA: return 4;
+    default: return -1;
+  }
 }
 
-boolean esPuntuacion(char cr) {
-  if (cr == ' ' || cr == '-' || cr == ',' || cr == ';' || cr == '.' || cr == '?' || cr == '!')
-    return true;
-  return false;
+// ¿Sigue una E o una I (con o sin tilde)?
+static bool sigueEI(const char* s) {
+  char c = mayus(s[0]);
+  if (c == 'E' || c == 'I') return true;
+  if ((uint8_t)c != 0xC3) return false;
+  int t = tilde(s[1]);
+  return t == 1 || t == 2;
 }
 
-boolean tieneTilde(char *palabra, int len) {
-  for (int ind = 0; ind < len; ind++) {
-    if (byte(palabra[ind]) == 195) {
-      byte c2 = palabra[ind + 1];
-      if (c2 == 161 || c2 == 129 ||  // Á
-          c2 == 169 || c2 == 137 ||  // É
-          c2 == 173 || c2 == 141 ||  // Í
-          c2 == 179 || c2 == 147 ||  // Ó
-          c2 == 186 || c2 == 154) {  // Ú
-        return true;
+// Posición de la vocal acentuada de una palabra SIN tilde (-1 si no corresponde).
+// Recorre la palabra una sola vez, contando núcleos silábicos.
+static int posicionAcento(const char* p) {
+  int ult = -1, ant = -1;
+  bool enNucleo = false, tieneFuerte = false;
+  char prev = 0, ultimo = 0;
+  int i = 0;
+  for (; !finPalabra(p[i]); i++) {
+    char c = mayus(p[i]);
+    if ((uint8_t)c == 0xC3 && tilde(p[i + 1]) >= 0) return -1;  // ya tiene tilde
+    bool uMuda = c == 'U' && (prev == 'Q' || prev == 'G') && sigueEI(p + i + 1);
+    if (esVocal(c) && !uMuda) {
+      bool fuerte = esFuerte(c);
+      if (!enNucleo || (fuerte && tieneFuerte)) {  // sílaba nueva o hiato
+        ant = ult;
+        ult = i;
+        tieneFuerte = fuerte;
+      } else if (fuerte || !tieneFuerte) {  // diptongo
+        ult = i;
+        tieneFuerte = fuerte;
+      }
+      enNucleo = true;
+    } else {
+      enNucleo = false;
+    }
+    prev = ultimo = c;
+  }
+  return (ultimo == 'N' || ultimo == 'S' || esVocal(ultimo)) ? ant : ult;
+}
+
+// Reemplaza cada letra aislada (entre separadores) por su nombre.
+// Devuelve false si el texto expandido no entró completo.
+static bool expandirLetras(const char* txt, char* out, size_t max) {
+  // A..Z. nullptr = se deja igual (A, E, O, U ya suenan bien; Y se trata aparte)
+  static const char* const NOMBRE[26] = {
+    nullptr, "bé", "cé", "dé", nullptr, "efe", "gé", "hache", "í", "jota",
+    "ká", "ele", "eme", "ene", nullptr, "pé", "cú", "erre", "ese", "té",
+    nullptr, "vé", "doble vé", "equis", nullptr, "zeta"
+  };
+
+  size_t n = 0;
+  for (size_t i = 0; txt[i];) {
+    const char c = mayus(txt[i]);
+    const uint8_t b = txt[i + 1];
+    const bool esEnie = (uint8_t)c == 0xC3 && (b | 0x20) == 0xB1;
+    const size_t largo = esEnie ? 2 : 1;  // la ñ ocupa 2 bytes
+    const bool aislada = (i == 0 || finPalabra(txt[i - 1])) && finPalabra(txt[i + largo]);
+    const char* nombre = nullptr;
+
+    if (aislada && esEnie) nombre = "eñe";
+    else if (aislada && c >= 'A' && c <= 'Z') {
+      nombre = NOMBRE[c - 'A'];
+      if (c == 'V' && regionN == 1) nombre = "uve";
+      if (c == 'W' && regionN == 1) nombre = "uve doble";
+      if (c == 'Y') {
+        // Seguida de otra palabra es la conjunción ("vos y yo").
+        // Se deletrea si no le sigue ninguna ("la y", "x, y, z").
+        size_t j = i + 1;
+        while (txt[j] == ' ') j++;
+        if (finPalabra(txt[j])) nombre = "i griega";
       }
     }
-  }
-  return false;
-}
 
-boolean terminaNSVocal(char *palabra, int len) {
-  char cr = palabra[len - 1];
-  if (cr == 'N' || cr == 'S' || esVocal(cr))
-    return true;
-  return false;
-}
-
-boolean tildeEI(char cr) {
-  if (byte(cr) == 169 || byte(cr) == 137 ||  // É
-      byte(cr) == 173 || byte(cr) == 141)    // Í
-    return true;
-  return false;
-}
-
-int indiceUltVoc(char *palabra, int len) {
-  for (int i = len - 1; i > -1; i--) {
-    if (esVocal(palabra[i])) {
-      return i;
+    const char* origen = nombre ? nombre : txt + i;
+    const size_t len = nombre ? strlen(nombre) : largo;
+    if (n + len >= max) {
+      out[n] = 0;
+      return false;
     }
+    memcpy(out + n, origen, len);
+    n += len;
+    i += largo;
   }
-  return MAX_LONG;
-}
-
-int indiceAntUltVoc(char *palabra, int len) {
-  int uv = indiceUltVoc(palabra, len);
-  if (esVocalFuerte(palabra[uv]) && esVocalFuerte(palabra[uv - 1])) return uv - 1;
-  for (int i = uv - 2; i > -1; i--) {
-    if (esVocal(palabra[i])) {
-      return i;
-    }
-  }
-  return MAX_LONG;
-}
-
-int indiceAcento(char *palabra, int len) {
-  if (!tieneTilde(palabra, len)) {
-    if (terminaNSVocal(palabra, len)) {
-      return indiceAntUltVoc(palabra, len);
-    } else {
-      return indiceUltVoc(palabra, len);
-    }
-  }
-  return -1;
+  out[n] = 0;
+  return true;
 }
 
 /**
@@ -119,428 +154,164 @@ int indiceAcento(char *palabra, int len) {
  * fonema => address to return result
  * return 1 if ok, or 0 if error
  */
-static int textToPhonemes(char *txt, char *fonema) {
-  int ind_fon = 0;
-  char cr, c1, c2, c3;
-  boolean punt = true;
-  int ind_acento = MAX_LONG;
+static int textToPhonemes(char* txt, char* fonema) {
+  static const size_t max = 128;
+  static const char* const VOCAL_TILDE[] = { "AA4", "EH4", "EE4", "OH4", "UW4" };
+  static const char* const DIGITO[] = {
+    nullptr, "UW4NOH ", "DHOH4S ", "THREH4S ", "KUWAA4THROH ",
+    nullptr, "SEH4EES ", "SEEEH4THEH ", "OH4CHOH ", "NNUWEH4VEH "
+  };
 
-  for (int ind_txt = 0; ind_txt < 60; ind_txt++) {
-    txt[ind_txt] = toupper(txt[ind_txt]);
-  }
-
-  for (int ind_txt = 0; ind_txt < 60; ind_txt++) {
-    cr = txt[ind_txt];
-    c1 = txt[ind_txt + 1];
-    c2 = txt[ind_txt + 2];
-    c3 = txt[ind_txt + 3];
-
-    if (esPuntuacion(cr)) {
-      punt = true;
-    } else if (punt) {
-      int ind = 0;
-      while (ind < MAX_LONG) {
-        char car = txt[ind_txt + ind];
-        if (esPuntuacion(car) || byte(car) == 0) {
-          char palabra[ind];
-          strncpy(palabra, txt + ind_txt, ind);
-          ind_acento = ind_txt + indiceAcento(palabra, ind);
-          break;
-        } else ind++;
-      }
-      punt = false;
+  if (max == 0) return 0;
+  char expandido[128];
+  const bool completo = expandirLetras(txt, expandido, sizeof(expandido));
+  txt = expandido;
+  size_t n = 0;
+  bool entra = true;
+  auto poner = [&](const char* s) {
+    size_t len = strlen(s);
+    if (entra && n + len < max) {
+      memcpy(fonema + n, s, len);
+      n += len;
+    } else {
+      entra = false;
     }
+  };
 
-    switch (byte(cr)) {
+  const char* seseo = regionN == 1 ? "TH" : "S";
+  const char* yeismo = regionN == 0 ? "SH" : "Y";
+  bool inicio = true;
+  int acento = -1;
 
-        // orden: _, E, A, O, S, R, N, I, D, L, C, T, U, M, P, B,
-        //        ., ,, G, V, Y, Q, H, F, Z, J, Ñ, X, K, W.
+  for (int i = 0; txt[i] && entra; i++) {
+    const char c = mayus(txt[i]);
+    const char sig = mayus(txt[i + 1]);
+    const bool separador = finPalabra(c);
 
-      case ' ':
-        fonema[ind_fon++] = cr;
-        if (c1 == 'R') {
-          fonema[ind_fon++] = 'R';
-        }
-        break;
+    if (!separador && inicio) {
+      int p = posicionAcento(txt + i);
+      acento = p < 0 ? -1 : i + p;
+    }
+    inicio = separador;
+    const int actual = i;
 
-      case 'E':
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = 'H';
-        break;
+    switch (c) {
+      case 'A': poner("AE"); break;
+      case 'E': poner("EH"); break;
+      case 'I': poner("EE"); break;
+      case 'O': poner("OH"); break;
+      case 'U': poner("UW"); break;
+      case 'B': poner("V"); break;
+      case 'D': poner("DH"); break;
+      case 'M': poner("MM"); break;
+      case 'T': poner("TH"); break;
+      case 'X': poner("KS"); break;
+      case 'J': poner("/H"); break;
+      case 'Z': poner(seseo); break;
 
-      case 'A':
-        fonema[ind_fon++] = 'A';
-        fonema[ind_fon++] = 'E';
-        break;
 
-      case 'O':
-        fonema[ind_fon++] = 'O';
-        fonema[ind_fon++] = 'H';
-        break;
-
-      case 'S':
-        fonema[ind_fon++] = 'S';
-        if (c1 == 'R') {
-          fonema[ind_fon++] = 'R';
-        }
-        break;
-
-      case 'R':
-        if (ind_txt == 0) {
-          fonema[ind_fon++] = 'R';
-          fonema[ind_fon++] = 'R';
-        } else {
-          fonema[ind_fon++] = 'R';
-        }
-        break;
-
-      case 'N':
-        fonema[ind_fon++] = 'N';
-		fonema[ind_fon++] = 'N';
-        if (c1 == 'R') {
-          fonema[ind_fon++] = 'R';
-        }
-        break;
-
-      case 'I':
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = 'E';
-        break;
-
-      case 'D':
-        fonema[ind_fon++] = 'D';
-        fonema[ind_fon++] = 'H';
-        break;
-
-      case 'L':
-        if (c1 == 'L') {
-          if (regionN == 0) {
-            fonema[ind_fon++] = 'S';  // argentina
-            fonema[ind_fon++] = 'H';  // argentina
-          } else {
-            fonema[ind_fon++] = 'Y';  // otros
-          }
-          ind_txt++;
-        } else if (c1 == 'R') {
-		  fonema[ind_fon++] = 'L';
-          fonema[ind_fon++] = 'L';
-          fonema[ind_fon++] = 'R';
-        } else {
-		  fonema[ind_fon++] = 'L';
-          fonema[ind_fon++] = 'L';
-        }
-        break;
-
-      case 'C':
-        if (c1 == 'E' || c1 == 'I' || (byte(c1) == 195 && tildeEI(c2))) {
-          if (regionN == 1) {
-            fonema[ind_fon++] = 'T';  // españa
-            fonema[ind_fon++] = 'H';  // españa
-          } else {
-            fonema[ind_fon++] = 'S';  // otros
-          }
-        } else if (c1 == 'H') {
-          fonema[ind_fon++] = 'C';
-          fonema[ind_fon++] = 'H';
-          ind_txt++;
-        } else {
-          fonema[ind_fon++] = 'K';
-        }
-        break;
-
-      case 'T':
-        fonema[ind_fon++] = 'T';
-        fonema[ind_fon++] = 'H';
-        break;
-
-      case 'U':
-        fonema[ind_fon++] = 'U';
-        fonema[ind_fon++] = 'W';
-        break;
-
-      case 'M':
-        fonema[ind_fon++] = 'M';
-		fonema[ind_fon++] = 'M';
-        break;
-
+      case 'F':
+      case 'K':
       case 'P':
-        fonema[ind_fon++] = 'P';
-        break;
-
-      case 'B':
-        fonema[ind_fon++] = 'V';
-        break;
-
+      case 'V':
+      case 'W':
       case '-':
       case ',':
       case '.':
       case '?':
-        fonema[ind_fon++] = cr;
+        {
+          const char s[] = { c, 0 };
+          poner(s);
+          break;
+        }
+
+      case ' ': poner(sig == 'R' ? " R" : " "); break;
+      case 'S': poner(sig == 'R' ? "SR" : "S"); break;
+      case 'N': poner(sig == 'R' ? "NNR" : "NN"); break;
+      case 'R': poner(i == 0 ? "RR" : "R"); break;
+
+      case 'L':
+        if (sig == 'L') {
+          poner(yeismo);
+          i++;
+        } else poner(sig == 'R' ? "LLR" : "LL");
+        break;
+
+      case 'C':
+        if (sigueEI(txt + i + 1)) poner(seseo);
+        else if (sig == 'H') {
+          poner("CH");
+          i++;
+        } else poner("K");
         break;
 
       case 'G':
-        if (c1 == 'E' || c1 == 'I' || (byte(c1) == 195 && tildeEI(c2))) {
-          fonema[ind_fon++] = '/';
-          fonema[ind_fon++] = 'H';
-        } else if (c1 == 'U' && (c2 == 'E' || c2 == 'I' || (byte(c2) == 195 && tildeEI(c3)))) {
-          fonema[ind_fon++] = 'G';
-          ind_txt++;
-        } else {
-          fonema[ind_fon++] = 'G';
-        }
-        break;
-
-      case 'V':
-        fonema[ind_fon++] = 'V';
-        break;
-
-      case 'Y':
-        if (esVocal(c1)) {
-          if (regionN == 0) {
-            fonema[ind_fon++] = 'S';  // argentina
-            fonema[ind_fon++] = 'H';  // argentina
-          } else {
-            fonema[ind_fon++] = 'Y';  // otros
-          }
-        } else {
-          fonema[ind_fon++] = 'E';
-          fonema[ind_fon++] = 'E';
+        if (sigueEI(txt + i + 1)) poner("/H");
+        else {
+          poner("G");
+          if (sig == 'U' && sigueEI(txt + i + 2)) i++;  // U muda
         }
         break;
 
       case 'Q':
-        if (c1 == 'U'
-            && (c2 == 'E' || c2 == 'I' || (byte(c2) == 195 && tildeEI(c3)))) {
-          fonema[ind_fon++] = 'K';
-          ind_txt++;
-        } else {
-          fonema[ind_fon++] = 'K';
-        }
+        poner("K");
+        if (sig == 'U' && sigueEI(txt + i + 2)) i++;
         break;
 
-      case 'H':
-        break;
-
-      case 'F':
-        fonema[ind_fon++] = 'F';
-        break;
-
-      case 'Z':
-        if (regionN == 1) {
-          fonema[ind_fon++] = 'T';  // españa
-          fonema[ind_fon++] = 'H';  // españa
-        } else {
-          fonema[ind_fon++] = 'S';  // otros
-        }
-        break;
-
-      case 'J':
-        fonema[ind_fon++] = '/';
-        fonema[ind_fon++] = 'H';
-        break;
-
-      case 195:
-        if (byte(c1) == 177 || byte(c1) == 145) {  // Ñ
-          fonema[ind_fon++] = 'N';
-          fonema[ind_fon++] = 'E';
-          fonema[ind_fon++] = 'E';
-        } else if (byte(c1) == 161 || byte(c1) == 129) {  // Á
-          fonema[ind_fon++] = 'A';
-          fonema[ind_fon++] = 'A';
-          fonema[ind_fon++] = '4';
-        } else if (byte(c1) == 169 || byte(c1) == 137) {  // É
-          fonema[ind_fon++] = 'E';
-          fonema[ind_fon++] = 'H';
-          fonema[ind_fon++] = '4';
-        } else if (byte(c1) == 173 || byte(c1) == 141) {  // Í
-          fonema[ind_fon++] = 'E';
-          fonema[ind_fon++] = 'E';
-          fonema[ind_fon++] = '4';
-        } else if (byte(c1) == 179 || byte(c1) == 147) {  // Ó
-          fonema[ind_fon++] = 'O';
-          fonema[ind_fon++] = 'H';
-          fonema[ind_fon++] = '4';
-        } else if (byte(c1) == 186 || byte(c1) == 154) {  // Ú
-          fonema[ind_fon++] = 'U';
-          fonema[ind_fon++] = 'W';
-          fonema[ind_fon++] = '4';
-        } else if (byte(c1) == 188 || byte(c1) == 156) {  // Ü
-          fonema[ind_fon++] = 'U';
-          fonema[ind_fon++] = 'W';
-        }
-        ind_txt++;
-        break;
-
-      case 'X':
-        fonema[ind_fon++] = 'K';
-        fonema[ind_fon++] = 'S';
-        break;
-
-      case 'K':
-        fonema[ind_fon++] = 'K';
-        break;
-
-      case 'W':
-        fonema[ind_fon++] = 'W';
+      case 'Y':
+        if (esVocal(sig) || ((uint8_t)sig == 0xC3 && tilde(txt[i + 2]) >= 0)) poner(yeismo);
+        else poner("EE");
         break;
 
       case ';':
-      case '!':
-        fonema[ind_fon++] = '.';
-        break;
-
-      case 10:
-      case 13:
-        fonema[ind_fon++] = ' ';
-        break;
-
-      case 0:
-        fonema[ind_fon++] = 0;
-        return 1;
-        break;
+      case '!': poner("."); break;
+      case '\r':
+      case '\n': poner(" "); break;
 
       case '0':
-        if (regionN == 1) {
-          fonema[ind_fon++] = 'T';  // españa
-          fonema[ind_fon++] = 'H';  // españa
-        } else {
-          fonema[ind_fon++] = 'S';  // otros
-        }
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = '4';
-        fonema[ind_fon++] = 'R';
-        fonema[ind_fon++] = 'O';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = ' ';
+        poner(seseo);
+        poner("EH4ROH ");
         break;
-
-      case '1':
-        fonema[ind_fon++] = 'U';
-        fonema[ind_fon++] = 'W';
-        fonema[ind_fon++] = '4';
-        fonema[ind_fon++] = 'N';
-        fonema[ind_fon++] = 'O';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = ' ';
-        break;
-
-      case '2':
-        fonema[ind_fon++] = 'D';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = 'O';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = '4';
-        fonema[ind_fon++] = 'S';
-        fonema[ind_fon++] = ' ';
-        break;
-
-      case '3':
-        fonema[ind_fon++] = 'T';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = 'R';
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = '4';
-        fonema[ind_fon++] = 'S';
-        fonema[ind_fon++] = ' ';
-        break;
-
-      case '4':
-        fonema[ind_fon++] = 'K';
-        fonema[ind_fon++] = 'U';
-        fonema[ind_fon++] = 'W';
-        fonema[ind_fon++] = 'A';
-        fonema[ind_fon++] = 'A';
-        fonema[ind_fon++] = '4'; 
-        fonema[ind_fon++] = 'T';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = 'R';
-        fonema[ind_fon++] = 'O';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = ' ';
-        break;
-
       case '5':
-        if (regionN == 1) {
-          fonema[ind_fon++] = 'T';  // españa
-          fonema[ind_fon++] = 'H';  // españa
-        } else {
-          fonema[ind_fon++] = 'S';  // otros
-        }
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = '4';
-        fonema[ind_fon++] = 'N';
-        fonema[ind_fon++] = 'K';
-        fonema[ind_fon++] = 'O';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = ' ';
+        poner(seseo);
+        poner("EE4NKOH ");
         break;
-
+      case '1':
+      case '2':
+      case '3':
+      case '4':
       case '6':
-        fonema[ind_fon++] = 'S';
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = '4';
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = 'S';
-        fonema[ind_fon++] = ' ';
-        break;
-
       case '7':
-        fonema[ind_fon++] = 'S';
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = '4';
-        fonema[ind_fon++] = 'T';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = ' ';
-        break;
-
       case '8':
-        fonema[ind_fon++] = 'O';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = '4';
-        fonema[ind_fon++] = 'C';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = 'O';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = ' ';
-        break;
+      case '9': poner(DIGITO[c - '0']); break;
 
-      case '9':
-        fonema[ind_fon++] = 'N';
-		fonema[ind_fon++] = 'N';
-        fonema[ind_fon++] = 'U';
-        fonema[ind_fon++] = 'W';
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = '4';
-        fonema[ind_fon++] = 'V';
-        fonema[ind_fon++] = 'E';
-        fonema[ind_fon++] = 'H';
-        fonema[ind_fon++] = ' ';
-        break;
+      case '\xC3':
+        {
+          const uint8_t b = txt[i + 1];
+          if (!b) break;  // UTF-8 cortado
+          const int t = tilde(b);
+          if (t >= 0) poner(VOCAL_TILDE[t]);
+          else if ((b | 0x20) == 0xB1) poner("NEE");  // Ñ
+          else if ((b | 0x20) == 0xBC) poner("UW");   // Ü
+          i++;
+          break;
+        }
     }
-    if (ind_txt == ind_acento) fonema[ind_fon++] = '4';
+    if (actual == acento) poner("4");
   }
 
-  return 1;
+  fonema[n] = 0;
+  return (entra && completo ? 1 : 0);
 }
 
+//------------------------------------------------------------------------------------------
 /**
  * Convert phonemes to data string
  * Enter: textp = phonemes string
  * Return: phonemes = string of sound data
  *	   modifier = 2 bytes per sound data
  */
-static int phonemesToData(const char *textp, const PHONEME *phoneme) {
+static int phonemesToData(const char* textp, const PHONEME* phoneme) {
   unsigned int phonemeOut = 0;   // offset into the phonemes array
   unsigned int modifierOut = 0;  // offset into the modifiers array
   unsigned int L81 = 0;          // attenuate
@@ -557,7 +328,7 @@ static int phonemesToData(const char *textp, const PHONEME *phoneme) {
       int numChars;
 
       // Locate start of next phoneme
-      const byte *ph_text = (const byte *)pgm_read_ptr(&phoneme[ph].txt);
+      const byte* ph_text = (const byte*)pgm_read_ptr(&phoneme[ph].txt);
 
       // Set 'numChars' to the number of characters
       // that we match against this phoneme
@@ -584,7 +355,7 @@ static int phonemesToData(const char *textp, const PHONEME *phoneme) {
       longestMatch = numChars;
 
       // Copy phoneme data to 'phonemes'
-      const byte *ph_ph = (const byte *)pgm_read_ptr(&phoneme[ph].phoneme);
+      const byte* ph_ph = (const byte*)pgm_read_ptr(&phoneme[ph].phoneme);
       for (numOut = 0; pgm_read_byte(ph_ph + numOut); numOut++)
         phonemes[phonemeOut + numOut] = pgm_read_byte(ph_ph + numOut);
 
@@ -681,7 +452,7 @@ static byte random2(void) {
 }
 
 static byte playTone(int pin, byte soundNum, byte soundPos, char pitch1, char pitch2, byte count, byte volume) {
-  const byte *soundData = &SoundData[soundNum * 0x40];
+  const byte* soundData = &SoundData[soundNum * 0x40];
   while (count-- > 0) {
     byte s = pgm_read_byte(&soundData[soundPos & 0x3fu]);
     sound(pin, s & volume);
@@ -713,13 +484,13 @@ TTS::TTS(int p) {
 /*
  * Speak a string of phonemes
  */
-void TTS::sayPhonemes(char *textp) {
+void TTS::sayPhonemes(char* textp) {
   byte phonemeIn,           // offset into text
     byte2, modifierIn,      // offset into stuff in modifier
     punctuationPitchDelta;  // change in pitch due to fullstop or question mark
   char byte1;
   char phoneme;
-  const SOUND_INDEX *soundIndex;
+  const SOUND_INDEX* soundIndex;
   byte sound1Num;   // Sound data for the current phoneme
   byte sound2Num;   // Sound data for the next phoneme
   byte sound2Stop;  // Where the second sound should stop
@@ -906,8 +677,8 @@ void TTS::sayPhonemes(char *textp) {
 /*
  * Speak a line of text
  */
-void TTS::sayText(char *original) {
+void TTS::sayText(char* original) {
   char text[sizeof(phonemes)];
   if (textToPhonemes(original, text))
-    sayPhonemes(text); 
+    sayPhonemes(text);
 }
