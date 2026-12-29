@@ -1,15 +1,9 @@
 #include <Arduino.h>
 #include "sound.h"
 
-#ifdef ESP32
-#include <driver/dac.h>
-#define CHANNEL_FOR(p) (p == 25) ? DAC_CHANNEL_1 : DAC_CHANNEL_2
-#endif
-
 void soundOff(int pin) {
 
 #if defined(__AVR__)
-
   switch (pin) {
 #ifdef TCCR1A
     case 10:
@@ -43,11 +37,11 @@ void soundOff(int pin) {
   }
 
 #elif defined(ESP32)
-  dac_output_disable(CHANNEL_FOR(pin));
+  dacWrite(25, 0);
 
 #else
-
   analogWrite(pin, 0);
+
 #endif
 }
 
@@ -55,7 +49,6 @@ void soundOff(int pin) {
 void soundOn(int pin) {
 
 #if defined(__AVR__)
-
   switch (pin) {
 #ifdef TCCR1A
     case 10:
@@ -115,12 +108,9 @@ void soundOn(int pin) {
 #endif
   }
 #elif defined(ESP8266)
-
   analogWriteFreq(12000);
   analogWriteRange(PWM_TOP);
-#elif defined(ESP32)
 
-  dac_output_enable(CHANNEL_FOR(pin));
 #endif
 }
 
@@ -129,7 +119,6 @@ void sound(int pin, byte b) {
   b = (b & 15);
 
 #if defined(__AVR__)
-
   // scale volume to PWM_TOP / 2
   uint16_t duty = (PWM_TOP * b) / 16 / 2;
   switch (pin) {
@@ -186,10 +175,10 @@ void sound(int pin, byte b) {
 #endif
   }
 #elif defined(ESP32)
+  dacWrite(25, b * 8);
 
-  dac_output_voltage(CHANNEL_FOR(pin), b * 8);
 #else
-
   analogWrite(pin, b * 8);
+  
 #endif
 }
