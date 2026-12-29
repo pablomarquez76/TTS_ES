@@ -15,7 +15,7 @@ TTS	KEYWORD1
 say	KEYWORD2
 speak	KEYWORD2
 setPitch	KEYWORD2
-
+setRegion	KEYWORD2
 
 #######################################
 # Constants (LITERAL1)
