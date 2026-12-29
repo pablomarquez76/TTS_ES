@@ -1,10 +1,10 @@
 {
-  "name": "TTS",
-  "keywords": "audio, speech",
-  "description": "Text-to-Speech for Arduino",
+  "name": "TTS_ES",
+  "keywords": "audio, speech, spanish",
+  "description": "Text-to-Speech in spanish for Arduino",
   "repository": {
     "type": "git",
-    "url": "https://github.com/jscrane/TTS.git"
+    "url": "https://github.com/pablomarquez76/TTS.git"
   },
   "version": "1.0.2",
   "export": {
