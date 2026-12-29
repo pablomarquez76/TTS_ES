@@ -5,6 +5,6 @@ void soundOff(int pin);
 void soundOn(int pin);
 void sound(int pin, byte b);
 
-#define PWM_TOP (1200 / 2)
+constexpr uint16_t PWM_TOP = 600;
 
 #endif
