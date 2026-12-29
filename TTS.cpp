@@ -152,7 +152,7 @@ static bool expandirLetras(const char* txt, char* out, size_t max) {
  * fonema => address to return result
  * return 1 if ok, or 0 if error
  */
-static int textToPhonemes(char* txt, char* fonema) {
+static int textToPhonemes(const char* txt, char* fonema) {
   static const size_t max = 128;
   static const char* const VOCAL_TILDE[] = { "AA4", "EH4", "EE4", "OH4", "UW4" };
   static const char* const DIGITO[] = {
@@ -487,7 +487,7 @@ TTS::TTS(int p) {
 /*
  * Speak a string of phonemes
  */
-void TTS::sayPhonemes(char* textp) {
+void TTS::sayPhonemes(const char* textp) {
   byte phonemeIn,           // offset into text
     byte2, modifierIn,      // offset into stuff in modifier
     punctuationPitchDelta;  // change in pitch due to fullstop or question mark
@@ -680,8 +680,8 @@ void TTS::sayPhonemes(char* textp) {
 /*
  * Speak a line of text
  */
-void TTS::sayText(char* original) {
-  char text[sizeof(phonemes)];
+void TTS::sayText(const char* original) {
+  static char text[sizeof(phonemes)];
   if (textToPhonemes(original, text))
     sayPhonemes(text);
 }
