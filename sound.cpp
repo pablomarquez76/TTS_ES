@@ -37,7 +37,7 @@ void soundOff(int pin) {
   }
 
 #elif defined(ESP32)
-  dacWrite(25, 0);
+  dacWrite(pin, 0);
 
 #else
   analogWrite(pin, 0);
@@ -175,7 +175,7 @@ void sound(int pin, byte b) {
 #endif
   }
 #elif defined(ESP32)
-  dacWrite(25, b * 8);
+  dacWrite(pin, b * 8);
 
 #else
   analogWrite(pin, b * 8);
