@@ -473,7 +473,7 @@ static void play(int pin, byte duration, byte soundNumber) {
  ******************************************************************************/
 TTS::TTS(int p) {
 #if defined(ESP32)
-  if (pin == 25 || pin == 26) pin = p;
+  if (p == 25 || p == 26) pin = p;
 	else pin = 25;
 #else
   pin = p;
