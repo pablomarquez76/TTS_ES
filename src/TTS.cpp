@@ -309,7 +309,6 @@ static int textToPhonemes(const char* txt, char* fonema) {
   }
 
   fonema[n] = 0;
-  Serial.println(fonema);
   return (entra && completo ? 1 : 0);
 }
 
