@@ -154,10 +154,10 @@ static bool expandirLetras(const char* txt, char* out, size_t max) {
  */
 static int textToPhonemes(const char* txt, char* fonema) {
   static const size_t max = 128;
-  static const char* const VOCAL_TILDE[] = { "AA4", "EH4", "EE4", "OH4", "UW4" };
+  static const char* const VOCAL_TILDE[] = { "AA4", "EH4", "EE4", "O4", "UX4" };
   static const char* const DIGITO[] = {
-    nullptr, "UW4NOH ", "DHOH4S ", "THREH4S ", "KUWAA4THROH ",
-    nullptr, "SEH4EES ", "SEEEH4THEH ", "OH4CHOH ", "NNUWEH4VEH "
+    nullptr, "UX4NO ", "DO4S ", "THREH4S ", "KUWAA4THRO ",
+    nullptr, "SEH4EES ", "SEEEH4THEH ", "O4CHO ", "NUXEH4VEH "
   };
 
   if (max == 0) return 0;
@@ -197,11 +197,11 @@ static int textToPhonemes(const char* txt, char* fonema) {
       case 'A': poner("AE"); break;
       case 'E': poner("EH"); break;
       case 'I': poner("EE"); break;
-      case 'O': poner("OH"); break;
-      case 'U': poner("UW"); break;
+      case 'O': poner("O"); break;
+      case 'U': poner("UX"); break;
       case 'B': poner("V"); break;
-      case 'D': poner("DH"); break;
-      case 'M': poner("MM"); break;
+      case 'D': poner("D"); break;
+      case 'M': poner("M"); break;
       case 'T': poner("TH"); break;
       case 'X': poner("KS"); break;
       case 'J': poner("/H"); break;
@@ -223,16 +223,26 @@ static int textToPhonemes(const char* txt, char* fonema) {
           break;
         }
 
-      case ' ': poner(sig == 'R' ? " R" : " "); break;
-      case 'S': poner(sig == 'R' ? "SR" : "S"); break;
-      case 'N': poner(sig == 'R' ? "NNR" : "NN"); break;
-      case 'R': poner(i == 0 ? "RR" : "R"); break;
+      case ' ': poner(" "); break;
+      case 'S': poner("S"); break;
+      case 'N': poner("N"); break;
+      case 'R':
+        {
+          const char ant = i ? mayus(txt[i - 1]) : ' ';
+          if (sig == 'R' || finPalabra(ant) || strchr("NLS", ant)) {
+            poner("RR");  // vibrante: "rr"
+            if (sig == 'R') i++;
+          } else {
+            poner("R");  // vibrante simple
+          }
+          break;
+        }
 
       case 'L':
         if (sig == 'L') {
           poner(yeismo);
           i++;
-        } else poner(sig == 'R' ? "LLR" : "LL");
+        } else poner("L");
         break;
 
       case 'C':
@@ -268,11 +278,11 @@ static int textToPhonemes(const char* txt, char* fonema) {
 
       case '0':
         poner(seseo);
-        poner("EH4ROH ");
+        poner("EH4RO ");
         break;
       case '5':
         poner(seseo);
-        poner("EE4NKOH ");
+        poner("EE4NKO ");
         break;
       case '1':
       case '2':
@@ -290,7 +300,7 @@ static int textToPhonemes(const char* txt, char* fonema) {
           const int t = tilde(b);
           if (t >= 0) poner(VOCAL_TILDE[t]);
           else if ((b | 0x20) == 0xB1) poner("NEE");  // Ñ
-          else if ((b | 0x20) == 0xBC) poner("UW");   // Ü
+          else if ((b | 0x20) == 0xBC) poner("UX");   // Ü
           i++;
           break;
         }
@@ -299,6 +309,7 @@ static int textToPhonemes(const char* txt, char* fonema) {
   }
 
   fonema[n] = 0;
+  Serial.println(fonema);
   return (entra && completo ? 1 : 0);
 }
 
@@ -474,7 +485,7 @@ static void play(int pin, byte duration, byte soundNumber) {
 TTS::TTS(int p) {
 #if defined(ESP32)
   if (p == 25 || p == 26) pin = p;
-	else pin = 25;
+  else pin = 25;
 #else
   pin = p;
 #endif
