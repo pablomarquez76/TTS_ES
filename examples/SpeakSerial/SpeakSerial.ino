@@ -14,9 +14,16 @@ void loop(void) {
     char c = (char)Serial.read();
     if (c == '\n') {
       line[pos++] = 0;
-      if (line[0] == '+') {
+      if (line[0] == '-') {        
+        line[0] = ' ';
+        tts.sayPhonemes(line);
+      } else if (line[0] == '+') {
         int p = atoi(line+1);
         tts.setPitch(p);
+        line[0] = ' ';
+        line[1] = ' ';
+        line[2] = ' ';
+        tts.sayText(line);
       } else {
         Serial.println(line);
         tts.sayText(line);
