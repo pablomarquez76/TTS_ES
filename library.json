@@ -6,7 +6,7 @@
     "type": "git",
     "url": "https://github.com/pablomarquez76/TTS_ES.git"
   },
-  "version": "1.0.4",
+  "version": "1.0.5",
   "export": {
     "exclude": [
       "images",
