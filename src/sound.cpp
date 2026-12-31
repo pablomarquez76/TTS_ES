@@ -1,184 +1,96 @@
 #include <Arduino.h>
 #include "sound.h"
 
-void soundOff(int pin) {
-
 #if defined(__AVR__)
-  switch (pin) {
-#ifdef TCCR1A
-    case 10:
-      TCCR1A &= ~_BV(COM1B1);  // Disable PWM
-      break;
-    case 9:
-      TCCR1A &= ~_BV(COM1A1);
-      break;
+//  16bit Timers in a fast 8bit PWM mode, without prescaler
+#define START16(n, ch) \
+    TCCR##n##A = _BV(COM##n##ch##1) | _BV(WGM##n##0); \
+    TCCR##n##B = _BV(WGM##n##2) | _BV(CS##n##0)
+// Timer2 in a fast 8bit PWM mode, without prescaler
+#define START2(ch) \
+    TCCR2A = _BV(COM2##ch##1) | _BV(WGM21) | _BV(WGM20); \
+    TCCR2B = _BV(CS20)
 #endif
-#ifdef TCCR3A
-    case 5:
-      TCCR3A = 0;  // &= ~_BV(COM3A1);
-      break;
+
+void soundOff(int pin) {
+#if defined(__AVR__)
+    switch (digitalPinToTimer(pin)) {
+#ifdef TCCR1A
+    case TIMER1A: TCCR1A &= ~_BV(COM1A1); break;
+    case TIMER1B: TCCR1A &= ~_BV(COM1B1); break;
 #endif
 #ifdef TCCR2A
-    case 3:
-      TCCR2A &= ~_BV(COM2B1);
-      break;
+    case TIMER2A: TCCR2A &= ~_BV(COM2A1); break;
+    case TIMER2B: TCCR2A &= ~_BV(COM2B1); break;
+#endif
+#ifdef TCCR3A
+    case TIMER3A: TCCR3A &= ~_BV(COM3A1); break;
 #endif
 #ifdef TCCR5A
-    case 46:
-      TCCR5A &= ~_BV(COM5A1);
-      break;
-    case 45:
-      TCCR5A &= ~_BV(COM5B1);
-      break;
-    case 44:
-      TCCR5A &= ~_BV(COM5C1);
-      break;
+    case TIMER5A: TCCR5A &= ~_BV(COM5A1); break;
+    case TIMER5B: TCCR5A &= ~_BV(COM5B1); break;
+    case TIMER5C: TCCR5A &= ~_BV(COM5C1); break;
 #endif
-  }
-
+    }
 #elif defined(ESP32)
-  dacWrite(pin, 0);
-
+    dacWrite(pin, 0);
 #else
-  analogWrite(pin, 0);
-
+    analogWrite(pin, 0);
 #endif
 }
 
-//https://sites.google.com/site/qeewiki/books/avr-guide/pwm-on-the-atmega328
 void soundOn(int pin) {
-
 #if defined(__AVR__)
-  switch (pin) {
+    sound(pin, 0);
+    switch (digitalPinToTimer(pin)) {
 #ifdef TCCR1A
-    case 10:
-      TCCR1A = 0;
-      ICR1 = PWM_TOP;
-      TCCR1B = _BV(WGM13) | _BV(CS10);
-      TCNT1 = 0;
-      TCCR1A |= _BV(COM1B1);
-      break;
-    case 9:
-      TCCR1A = 0;
-      ICR1 = PWM_TOP;
-      TCCR1B = _BV(WGM13) | _BV(CS10);
-      TCNT1 = 0;
-      TCCR1A |= _BV(COM1A1);
-      break;
-#endif
-#ifdef TCCR3A
-    case 5:
-      TCCR3A = 0;
-      ICR3 = PWM_TOP;
-      TCCR3B = _BV(WGM33) | _BV(CS30);
-      TCNT3 = 0;
-      TCCR3A |= _BV(COM3A1);
-      break;
+    case TIMER1A: START16(1, A); break;
+    case TIMER1B: START16(1, B); break;
 #endif
 #ifdef TCCR2A
-    case 3:
-      TCCR2A = _BV(COM2B1) | _BV(WGM20);  // Non-inverted, PWM Phase Corrected
-      TCCR2B = _BV(CS20) | _BV(WGM22);    // No prescaling, ditto
-      OCR2B = PWM_TOP;
-      TCNT2 = 0;
-      break;
+    case TIMER2A: START2(A); break;
+    case TIMER2B: START2(B); break;
+#endif
+#ifdef TCCR3A
+    case TIMER3A: START16(3, A); break;
 #endif
 #ifdef TCCR5A
-    case 46:
-      TCCR5A = 0;
-      ICR5 = PWM_TOP;
-      TCCR5B = _BV(WGM13) | _BV(CS10);
-      TCNT5 = 0;
-      TCCR5A |= _BV(COM5A1);
-      break;
-    case 45:
-      TCCR5A = 0;
-      ICR5 = PWM_TOP;
-      TCCR5B = _BV(WGM13) | _BV(CS10);
-      TCNT5 = 0;
-      TCCR5A |= _BV(COM5B1);
-      break;
-    case 44:
-      TCCR5A = 0;
-      ICR5 = PWM_TOP;
-      TCCR5B = _BV(WGM13) | _BV(CS10);
-      TCNT5 = 0;
-      TCCR5A |= _BV(COM5C1);
-      break;
+    case TIMER5A: START16(5, A); break;
+    case TIMER5B: START16(5, B); break;
+    case TIMER5C: START16(5, C); break;
 #endif
-  }
+    }
 #elif defined(ESP8266)
-  analogWriteFreq(12000);
-  analogWriteRange(PWM_TOP);
-
+    analogWriteFreq(12000);
+    analogWriteRange(PWM_TOP);
 #endif
 }
 
 void sound(int pin, byte b) {
-  // Update PWM volume
-  b = (b & 15);
-
+    b &= 15;
 #if defined(__AVR__)
-  // scale volume to PWM_TOP / 2
-  uint16_t duty = (PWM_TOP * b) / 16 / 2;
-  switch (pin) {
+    byte duty = b * 17;    // 0..15 -> 0..255
+    switch (digitalPinToTimer(pin)) {
 #ifdef TCCR1A
-    case 10:
-      if (duty != OCR1B) {
-        TCNT1 = 0;
-        OCR1B = duty;
-      }
-      break;
-    case 9:
-      if (duty != OCR1A) {
-        TCNT1 = 0;
-        OCR1A = duty;
-      }
-      break;
-#endif
-#ifdef TCCR3A
-    case 5:
-      if (duty != OCR3A) {
-        TCNT3 = 0;
-        OCR3A = duty;
-      }
-      break;
+    case TIMER1A: OCR1A = duty; break;
+    case TIMER1B: OCR1B = duty; break;
 #endif
 #ifdef TCCR2A
-    case 3:
-      duty /= 256;
-      if (duty != OCR2B) {
-        TCNT2 = 0;
-        OCR2B = duty;
-      }
-      break;
+    case TIMER2A: OCR2A = duty; break;
+    case TIMER2B: OCR2B = duty; break;
+#endif
+#ifdef TCCR3A
+    case TIMER3A: OCR3A = duty; break;
 #endif
 #ifdef TCCR5A
-    case 46:
-      if (duty != OCR5B) {
-        TCNT5 = 0;
-        OCR5B = duty;
-      }
-      break;
-    case 45:
-      if (duty != OCR5B) {
-        TCNT5 = 0;
-        OCR5B = duty;
-      }
-      break;
-    case 44:
-      if (duty != OCR5B) {
-        TCNT5 = 0;
-        OCR5B = duty;
-      }
-      break;
+    case TIMER5A: OCR5A = duty; break;
+    case TIMER5B: OCR5B = duty; break;
+    case TIMER5C: OCR5C = duty; break;
 #endif
-  }
+    }
 #elif defined(ESP32)
-  dacWrite(pin, b * 8);
-
+    dacWrite(pin, b * 8);
 #else
-  analogWrite(pin, b * 8);
-  
+    analogWrite(pin, b*8);
 #endif
 }
